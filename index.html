@@ -1,0 +1,375 @@
+<html lang="zh-CN"><head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>变量替换工具</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 使用更可靠的图标库CDN -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <style>
+        .glass-morphism {
+            background: rgba(255, 255, 255, 0.25);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+        }
+        .variable-highlight {
+            background-color: rgba(59, 130, 246, 0.2);
+            border-radius: 0.25rem;
+            padding: 0.125rem 0.25rem;
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-indigo-50 to-purple-50 min-h-screen p-4 md:p-8">
+    <div class="max-w-6xl mx-auto">
+        <header class="text-center mb-8">
+            <h1 class="text-4xl font-bold text-gray-800 mb-2">提示词变量赋值</h1>
+            <p class="text-gray-600">轻松检测并替换文本中的变量</p>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <!-- 左侧面板 -->
+            <div class="lg:col-span-1">
+                <div class="bg-white rounded-xl shadow-lg p-6 h-full">
+                    <h2 class="text-xl font-semibold text-gray-800 mb-4 flex items-center">
+                        <i class="fas fa-cog w-5 h-5 mr-2 text-indigo-500"></i>
+                        变量配置
+                    </h2>
+                    
+                    <div id="variables-container" class="space-y-4">
+                        <p class="text-gray-500 text-sm italic" id="no-variables-message">
+                            在左侧文本框中输入包含变量的文本，变量将在此处显示
+                        </p>
+                    </div>
+
+                    <div class="mt-6">
+                        <button id="process-btn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2 px-4 rounded-lg transition-colors duration-300 flex items-center justify-center">
+                        <i class="fas fa-play w-5 h-5 mr-2"></i>
+                        执行替换
+                    </button>
+                    </div>
+
+                    <div class="mt-4">
+                        <button id="clear-btn" class="w-full bg-gray-200 hover:bg-gray-300 text-gray-700 font-medium py-2 px-4 rounded-lg transition-colors duration-300 flex items-center justify-center">
+                        <i class="fas fa-trash w-5 h-5 mr-2"></i>
+                        清空
+                    </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 中间和右侧面板 -->
+            <div class="lg:col-span-2 space-y-6">
+                <!-- 原始文本 -->
+                <div class="bg-white rounded-xl shadow-lg p-6">
+                    <h2 class="text-xl font-semibold text-gray-800 mb-4 flex items-center">
+                        <i class="fas fa-file-alt w-5 h-5 mr-2 text-indigo-500"></i>
+                        原始文本
+                    </h2>
+                    <textarea id="input-text" rows="6" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all duration-300" placeholder="在此输入包含变量的文本，例如：'Hello, {name}! Today is {date}.'"></textarea>
+                </div>
+
+                <!-- 结果文本 -->
+                <div class="bg-white rounded-xl shadow-lg p-6">
+                    <h2 class="text-xl font-semibold text-gray-800 mb-4 flex items-center">
+                        <i class="fas fa-check-circle w-5 h-5 mr-2 text-green-500"></i>
+                        替换结果
+                    </h2>
+                    <div id="result-text" class="min-h-[120px] p-3 bg-gray-50 border border-gray-300 rounded-lg" placeholder="替换后的文本将显示在这里"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 图标已经使用Font Awesome，无需初始化
+
+        const inputText = document.getElementById('input-text');
+        const variablesContainer = document.getElementById('variables-container');
+        const noVariablesMessage = document.getElementById('no-variables-message');
+        const processBtn = document.getElementById('process-btn');
+        const clearBtn = document.getElementById('clear-btn');
+        const resultText = document.getElementById('result-text');
+
+        // 用于存储当前检测到的变量
+        let currentVariables = {};
+
+        // 检测文本中的变量
+        function detectVariables(text) {
+            console.log('=== 开始检测变量 ===');
+            console.log('输入文本:', text);
+            const variables = {};
+            
+            // 定义变量格式的正则表达式，匹配多种格式的变量
+            const patterns = [
+                /\{\{([^}]+)\}\}/g,   // 匹配 {{variable}}
+                /\{([^}]+)\}/g,        // 匹配 {variable}（单花括号）
+                /\$\{([^}]+)\}/g       // 匹配 ${variable} 格式的变量（Thymeleaf表达式）
+            ];
+            
+            // 遍历所有模式
+            patterns.forEach(pattern => {
+                let match;
+                while ((match = pattern.exec(text)) !== null) {
+                    console.log('匹配到模式:', match[0], '内容:', match[1]);
+                    // 处理Thymeleaf表达式中的变量，可能包含函数调用
+                    let content = match[1].trim();
+                    
+                    // 检查是否包含函数调用（如 #strings.contains(variable, 'text')）
+                    if (content.includes('(') && content.includes(')')) {
+                        // 提取函数参数中的变量
+                        const functionArgsPattern = /\(([^)]+)\)/g;
+                        let argsMatch;
+                        while ((argsMatch = functionArgsPattern.exec(content)) !== null) {
+                            console.log('函数参数:', argsMatch[1]);
+                            const args = argsMatch[1].split(',');
+                            args.forEach(arg => {
+                                const trimmedArg = arg.trim();
+                                // 提取变量名（排除字符串字面量和函数调用）
+                                if (!trimmedArg.startsWith('\'') && !trimmedArg.startsWith('"') && !trimmedArg.includes('(')) {
+                                    // 处理各种格式的变量名
+                                    let variableName = trimmedArg;
+                                    // 移除可能的花括号和$符号
+                                    variableName = variableName.replace(/^\$?\{?/, '').replace(/\}?$/, '').trim();
+                                    console.log('提取到变量:', variableName);
+                                    if (variableName && !variables[variableName]) {
+                                        variables[variableName] = '';
+                                    }
+                                }
+                            });
+                        }
+                    } else {
+                        // 处理普通变量
+                        let variableName = content;
+                        // 检查是否是有效的变量名（只包含字母、数字、下划线和点）
+                        const validVariableName = /^[a-zA-Z0-9_\.]+$/.test(variableName);
+                        if (validVariableName && !variables[variableName]) {
+                            console.log('提取到普通变量:', variableName);
+                            variables[variableName] = '';
+                        }
+                    }
+                }
+            });
+
+            console.log('最终检测到的变量:', variables);
+            console.log('=== 变量检测结束 ===');
+            return variables;
+        }
+
+        // 更新变量输入框
+        function updateVariableInputs(variables) {
+            // 清空容器
+            variablesContainer.innerHTML = '';
+            
+            // 如果没有变量，显示提示信息
+            if (Object.keys(variables).length === 0) {
+                variablesContainer.appendChild(noVariablesMessage);
+                return;
+            }
+
+            // 为每个变量创建输入框
+            Object.keys(variables).forEach(variableName => {
+                const variableDiv = document.createElement('div');
+                variableDiv.className = 'variable-item';
+                
+                variableDiv.innerHTML = `
+                    <label class="block text-sm font-medium text-gray-700 mb-1">${variableName}</label>
+                    <div class="flex">
+                        <span class="inline-flex items-center px-3 rounded-l-md border border-r-0 border-gray-300 bg-gray-50 text-gray-500">
+                            {
+                        </span>
+                        <input type="text" 
+                               name="${variableName}" 
+                               value="${variables[variableName]}" 
+                               class="flex-1 min-w-0 block w-full px-3 py-2 border border-gray-300 rounded-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                               placeholder="输入替换值">
+                        <span class="inline-flex items-center px-3 rounded-r-md border border-l-0 border-gray-300 bg-gray-50 text-gray-500">
+                            }
+                        </span>
+                    </div>
+                `;
+                
+                variablesContainer.appendChild(variableDiv);
+            });
+
+            // 为新添加的输入框添加事件监听器
+            document.querySelectorAll('.variable-item input').forEach(input => {
+                input.addEventListener('input', updateVariableValue);
+            });
+        }
+
+        // 更新变量值
+        function updateVariableValue(e) {
+            const variableName = e.target.name;
+            currentVariables[variableName] = e.target.value;
+        }
+
+        // 解析Thymeleaf表达式
+        function parseThymeleafExpressions(text, variables) {
+            console.log('=== 开始解析Thymeleaf表达式 ===');
+            console.log('输入文本:', text);
+            console.log('可用变量:', variables);
+            
+            let result = text;
+            
+            // 首先处理完整的Thymeleaf条件块
+            const thymeleafRegex = /\[#\s*th:(if|unless)\s*=\s*["'](\$\{([\s\S]*?)\})["']\s*\]([\s\S]*?)\[\/\]/g;
+            
+            let match;
+            let hasChanges = false;
+            
+            // 首先收集所有匹配项
+            const matches = [];
+            while ((match = thymeleafRegex.exec(result)) !== null) {
+                matches.push([...match, match.index]);
+            }
+            
+            // 按位置逆序处理，确保内层块先被处理
+            matches.sort((a, b) => b[7] - a[7]);
+            
+            matches.forEach(match => {
+                const fullMatch = match[0];
+                const directive = match[1];
+                const conditionExpr = match[3];
+                let blockContent = match[4];
+                
+                console.log('匹配到Thymeleaf块:', fullMatch);
+                console.log('指令:', directive);
+                console.log('条件表达式:', conditionExpr);
+                console.log('块内容:', blockContent);
+                
+                // 替换条件表达式中的变量和函数
+                let processedCondition = conditionExpr;
+                
+                // 处理Thymeleaf字符串函数
+                processedCondition = processedCondition.replace(/#strings\.contains\(([^,]+),\s*([^)]+)\)/g, (match, str1, str2) => {
+                    return `${str1}.includes(${str2})`;
+                });
+                
+                processedCondition = processedCondition.replace(/#strings\.equals\(([^,]+),\s*([^)]+)\)/g, (match, str1, str2) => {
+                    return `${str1} === ${str2}`;
+                });
+                
+                processedCondition = processedCondition.replace(/#strings\.isEmpty\(([^)]+)\)/g, (match, str) => {
+                    return `${str} == null || ${str} === ''`;
+                });
+                
+                // 替换条件表达式中的变量
+                Object.keys(variables).forEach(variableName => {
+                    // 使用更精确的正则表达式，避免匹配到函数名或属性名
+                    const regex = new RegExp(`\\b${variableName}\\b`, "g");
+                    const variableValue = variables[variableName] !== undefined ? variables[variableName] : "";
+                    processedCondition = processedCondition.replace(regex, (match) => {
+                        // 检查变量是否已经在字符串中
+                        if (processedCondition.includes(`'${match}'`) || processedCondition.includes(`"${match}"`)) {
+                            return variableValue;
+                        } else {
+                            return `"${variableValue}"`;
+                        }
+                    });
+                });
+                
+                console.log('处理后的条件:', processedCondition);
+                
+                let shouldKeepContent = false;
+                try {
+                    // 执行条件判断
+                    console.log('执行条件:', processedCondition);
+                    const conditionResult = eval(processedCondition);
+                    console.log('条件执行结果:', conditionResult);
+                    
+                    // 根据指令决定是否保留内容
+                    shouldKeepContent = directive === "if" ? conditionResult : !conditionResult;
+                } catch (error) {
+                    console.error("Thymeleaf表达式执行错误:", error);
+                    console.error("错误的表达式:", processedCondition);
+                    // 执行错误时默认保留内容
+                    shouldKeepContent = true;
+                }
+                
+                // 替换原始内容
+                const replacementContent = shouldKeepContent ? blockContent : "";
+                result = result.replace(fullMatch, replacementContent);
+                hasChanges = true;
+                
+                console.log('替换后:', result);
+            });
+            
+            // 然后处理只有开始标签的Thymeleaf表达式
+            result = result.replace(/\[#\s*th:(if|unless)\s*=\s*["'](\$\{.*?\})["']\s*\]/g, "");
+            
+            // 只移除Thymeleaf的关闭标签[/]，避免误删HTML的闭合标签</>
+            result = result.replace(/\[\/\]/g, "");
+            
+            console.log('Thymeleaf解析结果:', result);
+            console.log('=== Thymeleaf表达式解析结束 ===');
+            return result;
+        }
+
+        // 处理变量替换
+        function processReplacement() {
+            console.log('=== 开始处理替换 ===');
+            console.log('输入文本:', inputText.value);
+            console.log('当前变量:', currentVariables);
+            
+            let text = inputText.value;
+            
+            // 替换所有变量，只替换双花括号格式
+            Object.keys(currentVariables).forEach(variableName => {
+                // 对变量名中的正则表达式特殊字符进行转义
+                const escapedVariableName = variableName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                // 替换 {{variable}} 格式
+                const regex = new RegExp(`\\{\\{${escapedVariableName}\\}\\}`, "g");
+                const beforeReplace = text;
+                text = text.replace(regex, currentVariables[variableName]);
+                if (beforeReplace !== text) {
+                    console.log('替换双花括号变量:', variableName, '替换后:', text);
+                }
+            });
+            
+            console.log('双花括号替换后的文本:', text);
+            
+            // 解析Thymeleaf表达式
+            text = parseThymeleafExpressions(text, currentVariables);
+            
+            // 显示结果，将换行符转换为<br>标签并使用innerHTML
+            resultText.innerHTML = text.replace(/\n/g, '<br>');
+            console.log('最终输出结果:', text);
+            console.log('=== 处理替换结束 ===');
+        }
+
+        // 清空所有内容
+        function clearAll() {
+            inputText.value = '';
+            resultText.textContent = '';
+            currentVariables = {};
+            updateVariableInputs(currentVariables);
+        }
+
+        // 高亮显示变量
+        function highlightVariables() {
+            const text = inputText.value;
+            let highlightedText = text;
+            
+            // 高亮所有变量
+            Object.keys(currentVariables).forEach(variableName => {
+                const regex = new RegExp(`\\{${variableName}\\}`,"g");
+                highlightedText = highlightedText.replace(regex, `<span class="variable-highlight">{$&}</span>`);
+            });
+            
+            // 这里可以添加高亮显示的逻辑，但为了保持简单，我们暂时不实现
+        }
+
+        // 事件监听器
+        inputText.addEventListener('input', () => {
+            const variables = detectVariables(inputText.value);
+            currentVariables = variables;
+            updateVariableInputs(variables);
+        });
+
+        processBtn.addEventListener('click', processReplacement);
+        clearBtn.addEventListener('click', clearAll);
+
+        // 初始化
+        updateVariableInputs(currentVariables);
+    </script>
+
+</body></html>
